@@ -23,50 +23,67 @@ test('matchFull accepts the same song and refuses lookalikes', () => {
 function fake({ available = true, results = [], fail = false } = {}) {
   const calls = { ytm: 0 };
   const ytm = {
-    availability: () => ({ available }),
+    availability: () => ({ available, reason: 'desktop only' }),
     search: async () => { calls.ytm += 1; if (fail) throw new Error('blocked'); return results; },
+    searchGrouped: async () => ({ artists: [], albums: [], songs: results }),
+    getTrending: async () => [{ title: 'Trending', tracks: results }],
     getStreamUrl: async (t) => `full:${t.id}`,
     getArtistPage: async (id) => ({ from: 'ytm', id, topTracks: [] }),
+    getAlbumPage: async (id) => ({ from: 'ytm', id, tracks: [] }),
   };
-  const itunes = { search: async () => [preview('P', 'X')], getArtistPage: async (id) => ({ from: 'itunes', id, topTracks: [] }), getChart: async () => [] };
-  return { calls, catalog: createCatalog({ ytm, itunes, enabled: () => true }) };
+  return { calls, catalog: createCatalog({ ytm }) };
 }
 
-test('findFull looks a song up once; streamUrl then plays the full version', async () => {
+test('legacy preview-catalog tracks bridge to the full song, looked up once', async () => {
   const { catalog, calls } = fake({ results: [full('Song', 'X')] });
   const track = preview('Song', 'X');
   const match = await catalog.findFull(track);
   await catalog.findFull(track);
   assert.equal(calls.ytm, 1);
-  assert.equal(await catalog.streamUrl({ ...track, full: match }), 'full:ytmusic:1');
-  assert.equal(await catalog.streamUrl(track), 'https://p/a.m4a');
+  assert.equal(match.id, 'ytmusic:1');
+  // streamUrl never returns the old 30-second preview URL.
+  assert.equal(await catalog.streamUrl(track), 'full:ytmusic:1');
+  assert.equal(await catalog.streamUrl(full('Song', 'X')), 'full:ytmusic:1');
 });
 
-test('without YouTube Music everything falls back to previews', async () => {
+test('without YouTube Music there are no previews: honest errors only', async () => {
   const off = fake({ available: false, results: [full('Song', 'X')] });
-  assert.equal(await off.catalog.findFull(preview('Song', 'X')), null);
-  assert.equal(await off.catalog.streamUrl({ ...preview('Song', 'X'), full: full('Song', 'X') }), 'https://p/a.m4a');
+  await assert.rejects(off.catalog.songs('x'), /desktop only/);
+  await assert.rejects(off.catalog.search('x'), /desktop only/);
+  await assert.rejects(off.catalog.chart('us'), /desktop only/);
   const blocked = fake({ fail: true });
-  assert.equal((await blocked.catalog.songs('x'))[0].isPreview, true);
+  await assert.rejects(blocked.catalog.songs('x'), /blocked/);
+  // A legacy track with no full match errors instead of playing 30s.
+  const noMatch = fake({ results: [full('Other', 'Y')] });
+  await assert.rejects(noMatch.catalog.streamUrl(preview('Song', 'X')), /Could not find the full version/);
 });
 
 test('after a failure YouTube Music rests, then is tried again', async () => {
   let time = 0; let calls = 0; let mode = 'hang';
   const ytm = { availability: () => ({ available: true }), search: async () => { calls += 1; return mode === 'hang' ? new Promise(() => {}) : [full('Song', 'X')]; } };
-  const catalog = createCatalog({ ytm, itunes: { search: async () => [preview('P', 'X')] }, enabled: () => true, now: () => time, limitMs: 20 });
-  await assert.rejects(catalog.findFull(preview('Song', 'X')), /not answering/);
-  assert.equal(await catalog.findFull(preview('Song', 'X')), null);
-  assert.equal((await catalog.songs('x'))[0].isPreview, true);
+  const catalog = createCatalog({ ytm, now: () => time, limitMs: 20 });
+  await assert.rejects(catalog.songs('x'), /not answering/);
+  // Resting fails fast with the same error; no substitute content.
+  await assert.rejects(catalog.songs('x'), /not answering/);
   assert.equal(calls, 1);
-  mode = 'ok'; time = 3 * 60 * 1000;
+  mode = 'ok'; time = 60 * 1000;
   assert.equal((await catalog.findFull(preview('Song', 'X'))).id, 'ytmusic:1');
 });
 
-test('artist ids go to the catalog they came from; unknown sources say so', async () => {
+test('artist/album pages are YouTube Music; legacy ids say to search', async () => {
   const { catalog } = fake();
-  assert.equal((await catalog.artist('itunes-artist:5')).from, 'itunes');
   assert.equal((await catalog.artist('UC123')).from, 'ytm');
-  await assert.rejects(catalog.streamUrl({ id: 'gone:1', provider: 'gone' }), /no longer has/);
+  assert.equal((await catalog.album('MPREb_x')).from, 'ytm');
+  await assert.rejects(catalog.artist('itunes-artist:5'), /old preview catalog/);
+  await assert.rejects(catalog.album('itunes-album:5'), /old preview catalog/);
+});
+
+test('search, genre and chart return full songs only', async () => {
+  const { catalog } = fake({ results: [full('Song', 'X'), preview('Clip', 'X', 'itunes:9')] });
+  assert.deepEqual((await catalog.songs('x')).map((t) => t.id), ['ytmusic:1']);
+  assert.deepEqual((await catalog.search('x')).songs.map((t) => t.id), ['ytmusic:1']);
+  assert.ok((await catalog.genre('pop')).every((t) => !t.isPreview));
+  assert.ok((await catalog.chart('ma')).every((t) => !t.isPreview));
 });
 
 test('genres are unique and home defaults exist', () => {

@@ -3,7 +3,7 @@
 
 import { esc } from '../ui/html.js';
 import { icon, logo } from '../ui/icons.js';
-import { art, artistLink, likeButton, playPause, previewTag } from '../ui/components.js';
+import { art, artistLink, likeButton, playPause } from '../ui/components.js';
 import { parsePlainLyrics } from '../lyrics.js';
 import { avatar } from './auth.js';
 
@@ -71,7 +71,7 @@ export function nowPlaying(ctx) {
   if (!track) return `<span class="art">${icon('music', 24)}</span><div class="now-text"><b>Nothing playing</b><small>Press play for today’s top songs</small></div>`;
   return `
     <button class="now-art" data-act="open-stage" aria-label="Open full screen player">${art(track.artwork, { size: 128, eager: true })}</button>
-    <div class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${previewTag(ctx, track)}${artistLink(track)}</small></div>
+    <div class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${artistLink(track)}</small></div>
     <span data-list="queue" data-index="${ctx.player.queue.index}">${likeButton(ctx, track)}</span>`;
 }
 
@@ -127,7 +127,7 @@ export function stage(ctx) {
     <div class="stage-top"><span>${ctx.player.source?.label ? `Playing from <b>${esc(ctx.player.source.label)}</b>` : ''}</span><div>${sleepButton}${btn('panel', 'queue', 'Queue', 'data-value="queue"', 22)}${btn('close-stage', 'chevronDown', 'Close full screen player', '', 26)}</div></div>
     <div class="stage-main">
       <div class="stage-song">${art(track?.artwork, { size: 800, eager: true })}
-        <div class="stage-title"><div><h2>${esc(track?.title ?? 'Nothing playing')}</h2><p>${track ? `${previewTag(ctx, track)}${artistLink(track)}` : ''}</p></div>
+        <div class="stage-title"><div><h2>${esc(track?.title ?? 'Nothing playing')}</h2><p>${track ? artistLink(track) : ''}</p></div>
           ${track ? `<span data-list="queue" data-index="${ctx.player.queue.index}">${likeButton(ctx, track, 26)}<button class="icon-btn" data-act="track-menu" aria-haspopup="menu" aria-label="More options">${icon('more', 24)}</button></span>` : ''}</div>
         ${wave}${transport(true)}</div>
       <div class="stage-lyrics" data-lyrics>${lyrics(ctx)}</div>

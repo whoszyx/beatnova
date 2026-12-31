@@ -3,10 +3,41 @@
 // No DOM rendering here; the UI listens through `hooks`.
 
 import { PlaybackGuard, isAutoplayBlock } from './playback-guard.js';
+import { diagnostics } from '../diagnostics.js';
+
+/** Hard cap on stream resolution: loading must never spin forever. */
+export const LOAD_TIMEOUT_MS = 20_000;
+/** Hard cap on audio.play() settling once the stream URL is set. */
+export const PLAY_TIMEOUT_MS = 15_000;
+
+/** Race a promise against a deadline; rejects with a labelled error. */
+export function withLoadTimeout(promise, ms, label) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`${label} timed out — check your connection and try again.`);
+      err.timedOut = true;
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Load generation guard: every new load/cancel invalidates older
+ * in-flight resolves, so touching play/skip/seek during loading can
+ * never let a stale resolve hijack the player or crash it.
+ */
+export class LoadGate {
+  #current = 0;
+  next() { this.#current += 1; return this.#current; }
+  invalidate() { this.#current += 1; }
+  isCurrent(token) { return token === this.#current; }
+}
 
 export function createPlayer({ audio, queue, catalog, getStore, getSettings, toast, hooks }) {
   const guard = new PlaybackGuard();
-  let loadToken = 0;
+  const gate = new LoadGate();
   let loadedId = null; // track the audio element currently holds
   let loading = false;
   let retriedId = null;
@@ -27,37 +58,36 @@ export function createPlayer({ audio, queue, catalog, getStore, getSettings, toa
   }
 
   async function resolve(track, forceRefresh) {
-    const full = await catalog.findFull(track).catch(() => null);
-    const wanted = full ? { ...track, full } : track;
-    try {
-      const url = await catalog.streamUrl(wanted, { forceRefresh });
-      if (url) return { url, full };
-    } catch (err) {
-      // The full version would not open: the preview is still playable.
-      if (!full || !track.streamUrl) throw err;
-    }
-    if (full && track.streamUrl) return { url: track.streamUrl, full: null };
-    throw new Error('Could not open that song.');
+    // Full songs only: catalog.streamUrl resolves the YouTube Music
+    // stream (bridging tracks saved by older versions by title+artist)
+    // or throws. There is no preview to fall back to.
+    const url = await catalog.streamUrl(track, { forceRefresh });
+    if (!url) throw new Error('Could not open that song.');
+    return { url };
   }
 
   /** Load the current queue entry and play it. */
   async function load({ forceRefresh = false } = {}) {
     const track = queue.current;
     if (!track) return;
-    const token = ++loadToken;
+    const token = gate.next();
     audio.pause();
     loadedId = null;
     loading = true;
     hooks.track();
+    hooks.state();
+    diagnostics.record('stream:resolve', true, `start ${track.title ?? track.id}`);
     let resolved;
     try {
-      resolved = await resolve(track, forceRefresh);
+      resolved = await withLoadTimeout(resolve(track, forceRefresh), LOAD_TIMEOUT_MS, 'Loading that song');
     } catch (err) {
-      if (token === loadToken) fail(err?.message);
+      if (!gate.isCurrent(token)) return; // superseded: stay silent
+      diagnostics.record(err?.timedOut ? 'stream:timeout' : 'stream:resolve', false, String(err?.message ?? err));
+      fail(err?.message);
       return;
     }
-    if (token !== loadToken) return; // another song was picked meanwhile
-    queue.patchCurrent({ full: resolved.full ?? undefined, previewOnly: Boolean(track.isPreview && !resolved.full) });
+    if (!gate.isCurrent(token)) return; // another song was picked meanwhile
+    diagnostics.record('stream:resolve', true, `ok ${track.title ?? track.id}`);
     gain = getSettings().fade ? 0 : 1;
     applyVolume();
     audio.src = resolved.url;
@@ -65,19 +95,26 @@ export function createPlayer({ audio, queue, catalog, getStore, getSettings, toa
     audio.playbackRate = getSettings().speed;
     loadedId = track.id;
     try {
-      await audio.play();
-      if (token !== loadToken) return;
+      await withLoadTimeout(audio.play(), PLAY_TIMEOUT_MS, 'Starting playback');
+      if (!gate.isCurrent(token)) return;
       guard.reset();
       getStore().addRecent(track);
       hooks.event?.('play_started', track);
       updateMediaSession();
       hooks.recent();
     } catch (err) {
-      if (token !== loadToken) return;
-      // Stream errors arrive on the audio 'error' event, handled below.
-      if (isAutoplayBlock(err)) toast('Your browser paused playback. Press play again.');
+      if (!gate.isCurrent(token)) return;
+      if (err?.timedOut) {
+        // Stream set but never started: stop the spinner, say so,
+        // leave the track loaded so pressing play retries instantly.
+        diagnostics.record('stream:timeout', false, String(err.message));
+        toast('That song is taking too long to start. Press play to retry, or pick another song.');
+      } else if (isAutoplayBlock(err)) {
+        // Stream errors arrive on the audio 'error' event, handled below.
+        toast('Your browser paused playback. Press play again.');
+      }
     }
-    if (token === loadToken) { loading = false; hooks.track(); }
+    if (gate.isCurrent(token)) { loading = false; hooks.track(); hooks.state(); }
   }
 
   function fail(message) {
@@ -90,6 +127,7 @@ export function createPlayer({ audio, queue, catalog, getStore, getSettings, toa
     }
     audio.pause();
     toast(message || 'Playback keeps failing. Check your connection or pick another song.');
+    hooks.track();
     hooks.state();
   }
 
@@ -115,7 +153,19 @@ export function createPlayer({ audio, queue, catalog, getStore, getSettings, toa
   function toggle() {
     if (!queue.current) return;
     if (isPlaying()) { audio.pause(); return; }
-    if (loading) return;
+    if (loading) {
+      // Touching play during loading cancels the load instead of
+      // being ignored: the pending resolve is invalidated, the
+      // spinner stops, and the UI stays responsive no matter what
+      // the network is doing.
+      gate.invalidate();
+      loading = false;
+      audio.pause();
+      diagnostics.record('stream:resolve', false, 'cancelled by listener during loading');
+      hooks.track();
+      hooks.state();
+      return;
+    }
     if (loadedId === queue.current.id && !audio.error) audio.play().catch(() => {});
     else { guard.reset(); load(); }
   }
@@ -176,7 +226,7 @@ export function createPlayer({ audio, queue, catalog, getStore, getSettings, toa
   }
 
   function stop() {
-    loadToken += 1;
+    gate.invalidate();
     loading = false;
     loadedId = null;
     source = null;
@@ -192,14 +242,14 @@ export function createPlayer({ audio, queue, catalog, getStore, getSettings, toa
     if (loadedId && Number.isFinite(audio.duration) && audio.duration > 0) return audio.duration;
     const track = queue.current;
     if (!track) return 0;
-    if (track.previewOnly) return track.previewSeconds ?? 30;
-    return (track.full?.durationMs ?? track.durationMs ?? 0) / 1000;
+    return (track.durationMs ?? 0) / 1000;
   }
 
   function seek(seconds) {
     if (!loadedId || !Number.isFinite(audio.duration)) return;
     audio.currentTime = Math.min(audio.duration, Math.max(0, seconds));
     hooks.time();
+    hooks.seek?.();
   }
 
   function setVolume(value) {
@@ -268,7 +318,7 @@ export function createPlayer({ audio, queue, catalog, getStore, getSettings, toa
   audio.addEventListener('error', () => {
     const track = queue.current;
     if (!track || !audio.getAttribute('src')) return;
-    const usesFull = track.provider === 'ytmusic' || track.full;
+    const usesFull = true; // every track is a full YouTube Music stream
     // Stream URLs expire: refetch once before giving up on the song.
     if (usesFull && retriedId !== track.id) {
       retriedId = track.id;

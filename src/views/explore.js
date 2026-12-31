@@ -68,7 +68,7 @@ export function charts(ctx) {
   const key = `chart:${country}`;
   return `
     <div class="page">
-      ${header({ cover: '<span class="art swatch big"><b>50</b></span>', type: 'Charts', title: 'Top 50', sub: `Most bought songs today in ${esc(COUNTRIES[country] ?? 'your country')}` })}
+      ${header({ cover: '<span class="art swatch big"><b>50</b></span>', type: 'Charts', title: 'Top 50', sub: `Full songs trending now · ${esc(COUNTRIES[country] ?? 'your country')}` })}
       <div class="actions">${entityPlay('chart', country, 'Top 50', 'play-big', 26)}
         <button class="icon-btn" data-act="shuffle-entity" data-type="chart" data-id="${country}" data-name="Top 50" aria-label="Shuffle Top 50">${icon('shuffle')}</button>
         <label class="select"><span>Country</span><select data-change="country">${Object.entries(COUNTRIES).map(([c, label]) =>
@@ -76,8 +76,8 @@ export function charts(ctx) {
       ${ctx.slot(key, () => ctx.catalog.chart(country), (tracks) => (tracks.length
         ? trackList(ctx, tracks, { key, label: 'Top 50' })
         : empty('charts', 'No chart for this country today', 'Pick another country above.')), skeleton.rows)}
-      ${ctx.catalog.fullAvailable() ? ctx.slot('videos', () => ctx.catalog.videos(), (sections) => sections.map((s) =>
-        shelf(s.title, trackCards(ctx, s.tracks, { key: `videos:${s.title}`, label: s.title }))).join(''), () => '') : ''}
+      ${ctx.slot('videos', () => ctx.catalog.videos(), (sections) => sections.map((s) =>
+        shelf(s.title, trackCards(ctx, s.tracks, { key: `videos:${s.title}`, label: s.title }))).join(''), () => '')}
     </div>`;
 }
 
@@ -87,7 +87,7 @@ export function genre(ctx, { id }) {
   const meta = { key: `genre:${id}`, label: g.title };
   return `
     <div class="page">
-      ${header({ cover: `<span class="art swatch big"><b>${esc(g.title.charAt(0))}</b></span>`, type: 'Genre', title: g.title, sub: g.artists ? `Featuring ${esc(g.artists.slice(0, 4).join(', '))}` : 'Today’s most popular' })}
+      ${header({ cover: `<span class="art swatch big"><b>${esc(g.title.charAt(0))}</b></span>`, type: 'Genre', title: g.title, sub: g.artists ? `Featuring ${esc(g.artists.slice(0, 4).join(', '))}` : 'Full songs, most popular first' })}
       <div class="actions">${entityPlay('genre', id, g.title, 'play-big', 26)}
         <button class="icon-btn" data-act="shuffle-entity" data-type="genre" data-id="${id}" data-name="${esc(g.title)}" aria-label="Shuffle ${esc(g.title)}">${icon('shuffle')}</button></div>
       ${ctx.slot(meta.key, () => ctx.catalog.genre(id), (tracks) => trackList(ctx, tracks, meta), skeleton.rows)}

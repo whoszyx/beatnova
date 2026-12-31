@@ -21,15 +21,18 @@
         },
         {
           "url": "https://*.ytimg.com/**"
+        },
+        {
+          "url": "https://youtubei.googleapis.com/**"
+        },
+        {
+          "url": "https://suggestqueries-clients6.youtube.com/**"
         }
       ]
     },
     {
       "identifier": "opener:allow-open-url",
       "allow": [
-        {
-          "url": "https://accounts.google.com/*"
-        },
         {
           "url": "https://discord.com/*"
         }

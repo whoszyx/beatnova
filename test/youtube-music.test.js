@@ -83,36 +83,29 @@ test('availability matrix: desktop/dev/node yes, deployed web no', () => {
   assert.match(web.reason, /desktop app/);
 });
 
-test('provider is registered first (primary) and resolvable', () => {
-  assert.equal(providers[0].id, 'ytmusic');
+test('YouTube Music is the only provider (full songs only)', () => {
+  assert.deepEqual(providers.map((p) => p.id), ['ytmusic']);
   assert.equal(getProvider('ytmusic').name, 'YouTube Music');
-  assert.equal(getProvider('itunes').isPreviewProvider, true);
+  assert.equal(getProvider('itunes'), null);
 });
 
-test('merge: full > preview, preview dup of full track dropped', () => {
+test('merge: previews are dropped entirely, full tracks deduped', () => {
   const merged = mergeTracks([
     { id: 'itunes:1', provider: 'itunes', title: 'Despacito', artist: 'Luis Fonsi', isPreview: true },
     { id: 'ytmusic:x', provider: 'ytmusic', title: 'Despacito', artist: 'Luis Fonsi', isPreview: false },
     { id: 'itunes:2', provider: 'itunes', title: 'Other', artist: 'Someone', isPreview: true },
     { id: 'ytmusic:x', provider: 'ytmusic', title: 'Despacito', artist: 'Luis Fonsi', isPreview: false },
   ]);
-  assert.deepEqual(merged.map((t) => t.id), ['ytmusic:x', 'itunes:2']);
+  assert.deepEqual(merged.map((t) => t.id), ['ytmusic:x']);
 });
 
-test('searchAll falls back when YTM fails (bot-block simulation)', async () => {
+test('searchAll reports YTM failure honestly, no preview substitute', async () => {
   const fakeYtm = {
     id: 'ytmusic',
     async search() { throw new Error('YouTube blocked this connection with a bot check'); },
   };
-  const fakeItunes = {
-    id: 'itunes',
-    async search() {
-      return [{ id: 'itunes:1', provider: 'itunes', title: 'Song', artist: 'A', isPreview: true }];
-    },
-  };
-  const { tracks, errors } = await searchAll('song', { _providers: [fakeYtm, fakeItunes] });
-  assert.equal(tracks.length, 1);
-  assert.equal(tracks[0].provider, 'itunes');
+  const { tracks, errors } = await searchAll('song', { _providers: [fakeYtm] });
+  assert.equal(tracks.length, 0);
   assert.equal(errors.length, 1);
   assert.equal(errors[0].provider, 'ytmusic');
   assert.match(errors[0].message, /bot check/);

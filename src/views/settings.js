@@ -5,10 +5,10 @@ import { icon } from '../ui/icons.js';
 import { FADE_STEPS, SPEED_STEPS } from '../customize.js';
 import { GENRES, DEFAULT_SHELVES } from '../catalog.js';
 import { PROFILE_SHADES } from '../profiles.js';
-import { isYtmEnabled } from '../providers/youtube-music.js';
+import { diagnostics } from '../diagnostics.js';
 import { avatar } from './auth.js';
 
-export const VERSION = '0.6.0';
+export const VERSION = '0.6.5';
 const REPO = 'https://github.com/whoszyx/beatnova';
 
 export const SHORTCUTS = [
@@ -30,7 +30,7 @@ const choose = (key, current, options, label) => `
 const sections = {
   account: ['Profile', ({ profiles }) => {
     const p = profiles.active;
-    const via = { google: 'Signed in with Google', discord: 'Signed in with Discord' }[p.provider] ?? 'Saved on this device';
+    const via = p.provider === 'discord' ? 'Signed in with Discord' : 'Saved on this device';
     return `
       <form class="profile-form" data-submit="save-profile">
         ${avatar(p, 'xl')}
@@ -43,13 +43,17 @@ const sections = {
       ${row('Switch profile', 'Each profile keeps its own likes, playlists and history.', `<button class="btn" data-act="sign-out">${icon('switch', 18)}Switch</button>`)}
       ${row('Delete this profile', 'Removes the profile and its library from this device.', '<button class="btn btn-danger" data-act="delete-profile">Delete profile</button>')}`;
   }],
-  playback: ['Playback', ({ settings, catalog }) => {
-    const { available } = catalog.ytmStatus();
+  playback: ['Playback', ({ settings, catalog, isDesktop }) => {
+    const { available, reason } = catalog.ytmStatus();
     return `
       ${row('Full songs from YouTube Music', available
-        ? 'Turn off to play only official 30-second previews.'
-        : 'Works in the desktop app. A website is not allowed to reach YouTube Music, so songs here are 30-second previews.',
-      available ? toggle('ytm', isYtmEnabled(), 'Full songs from YouTube Music') : '<span class="tag">Desktop only</span>')}
+        ? 'Every song, album and chart plays in full. There are no previews.'
+        : reason,
+      available ? '<span class="tag">On</span>' : '<span class="tag">Desktop only</span>')}
+      ${row('Discord Rich Presence', isDesktop
+        ? 'Show the song you are playing on your Discord profile. Needs the Discord desktop app open, with activity sharing on in Discord settings.'
+        : 'Desktop app only: show the song you are playing on your Discord profile.',
+      isDesktop ? toggle('discordRpc', settings.discordRpc, 'Discord Rich Presence') : '<span class="tag">Desktop only</span>')}
       ${row('Keep the music going', 'When your queue ends, continue with more from the same artist.', toggle('autoplay', settings.autoplay, 'Keep the music going'))}
       ${row('Fade between songs', 'Ease the volume out and back in.', choose('fade', settings.fade, FADE_STEPS.map((s) => [s, s ? `${s} s` : 'Off']), 'Fade between songs'))}
       ${row('Speed', 'Changes tempo, not pitch.', choose('speed', settings.speed, SPEED_STEPS.map((s) => [s, `${s}×`]), 'Playback speed'))}`;
@@ -73,11 +77,20 @@ const sections = {
     ${row('Listening history', `${plural(store.recents.length, 'song')} remembered on this device. Clearing also removes the listening data above.`, `<button class="btn" data-act="clear-history" ${store.recents.length || events?.count ? '' : 'disabled'}>Clear history</button>`)}
     ${row('Empty your library', 'Removes every like, playlist, album, artist, history entry and listening event from this profile.', '<button class="btn btn-danger" data-act="clear-library">Empty library</button>')}`],
   shortcuts: ['Shortcuts', () => `<dl class="keys">${SHORTCUTS.map(([key, what]) => `<div><dt>${what}</dt><dd><kbd>${esc(key)}</kbd></dd></div>`).join('')}</dl>`],
+  diagnostics: ['Diagnostics', ({ catalog }) => {
+    const entries = diagnostics.list().slice(-12).reverse();
+    const { available, mode } = catalog.ytmStatus();
+    return `
+    <p class="set-intro">If a song will not play, run the check, then copy the log and send it. It shows exactly which stage failed (search, stream client, probe) and never contains tokens or stream links.</p>
+    ${row('YouTube Music connection', available ? `Available (${esc(mode)}). Full songs only.` : 'Not available here — use the desktop app.', '<button class="btn" data-act="diag-test">Run check</button>')}
+    ${row('Diagnostics log', `${entries.length ? `${diagnostics.list().length} entries recorded on this device.` : 'Nothing recorded yet.'}`, '<span><button class="btn" data-act="copy-diagnostics">Copy log</button> <button class="btn" data-act="clear-diagnostics">Clear</button></span>')}
+    ${entries.length ? `<pre class="diag-log">${esc(entries.map((e) => `${new Date(e.at).toLocaleTimeString()} ${e.ok ? 'OK' : 'FAIL'} ${e.stage}${e.detail ? ` — ${e.detail}` : ''}`).join('\n'))}</pre>` : ''}`;
+  }],
   about: ['About', () => `
     ${row(`Beatnova ${VERSION}`, 'Free and open source, under the MIT license. No ads and no tracking.', '__TAURI_INTERNALS__' in window
       ? `<span class="note">${REPO.replace('https://', '')}</span>`
       : `<a class="btn" href="${REPO}" target="_blank" rel="noopener">View source</a>`)}
-    ${row('Where the music comes from', 'Full songs come from YouTube Music, charts and previews from Apple’s iTunes catalog, lyrics from LRCLIB. Beatnova is not affiliated with any of them.', '')}`],
+    ${row('Where the music comes from', 'Every full song, album, chart and genre comes from YouTube Music; lyrics from LRCLIB. Beatnova is not affiliated with any of them.', '')}`],
 };
 export const SETTINGS_SECTIONS = Object.keys(sections);
 

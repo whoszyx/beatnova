@@ -5,21 +5,25 @@
 // answers Innertube search with HTTP 403 (bot check). On a normal home
 // connection it generally works anonymously, but YouTube can require a
 // PO token / login at any time, and YouTube Music is region-restricted.
-// Every failure here degrades to a clear message + iTunes fallback in
-// search; it must never crash the app or spin forever.
+// Beatnova is full-songs only: every failure here degrades to a clear
+// error with retry, never to a 30-second preview. It must never crash
+// the app or spin forever.
 //
 // CORS matrix (why fetch is pluggable):
-// - Tauri desktop: @tauri-apps/plugin-http fetch (Rust side, no CORS).
+// - Tauri desktop: the app's own Rust `ytm_fetch` command (no CORS, and
+//   headers travel as plain JSON — see normalizeTauriRequest for why
+//   plugin-http could not carry User-Agent/Origin/Referer/Cookie).
 // - Web dev (Vite): requests rewritten to /ytm-proxy (see vite.config.js).
 // - Deployed web: Innertube sends no CORS headers, so this provider
-//   reports unavailable and Beatnova plays 30-second previews.
+//   reports unavailable and the UI shows an honest error + retry.
 // - Node (tests/scripts): direct fetch.
 //
 // ToS note: using YouTube Music through Innertube may violate YouTube's
 // Terms of Service. Beatnova is not affiliated with YouTube or Google.
 // This provider is isolated so it can be disabled or removed cleanly.
 
-const ENABLED_KEY = 'beatnova.ytm.enabled';
+import { diagnostics } from '../diagnostics.js';
+
 const VISITOR_KEY = 'beatnova.ytm.visitorData';
 const SEARCH_CACHE_MS = 5 * 60 * 1000;
 const STREAM_CACHE_MS = 30 * 60 * 1000; // stream URLs expire; stay conservative
@@ -51,45 +55,31 @@ export function ytmAvailability(env = detectEnv()) {
       return {
         available: false,
         mode: env,
-        reason: 'Full songs via YouTube Music are available in the Beatnova desktop app — the web version plays 30-second previews.',
+        reason: 'Full songs via YouTube Music need the Beatnova desktop app (or local dev) — a deployed website is not allowed to reach YouTube Music.',
       };
   }
-}
-
-export function isYtmEnabled(storage = globalThis.localStorage) {
-  try {
-    return storage?.getItem(ENABLED_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
-export function setYtmEnabled(enabled, storage = globalThis.localStorage) {
-  try {
-    storage?.setItem(ENABLED_KEY, enabled ? '1' : '0');
-  } catch { /* private mode etc. — toggle just won't persist */ }
 }
 
 /** Turn raw Innertube/network failures into honest human messages. */
 export function classifyYtmError(err) {
   if (/M_ID|decipher|player script/i.test(String(err?.message ?? err))) {
-    return 'YouTube changed its player script and stream deciphering failed. Showing previews instead.';
+    return 'YouTube changed its player script and stream deciphering failed. Try again, or check Settings > Diagnostics.';
   }
   const msg = String(err?.message ?? err ?? '');
   if (err instanceof YtmUnavailableError) return msg;
   if (/403|bot|sign in to confirm|not a bot/i.test(msg)) {
-    return 'YouTube blocked this connection with a bot check — full songs may work on your home network or in the desktop app. Showing previews instead.';
+    return 'YouTube blocked this connection with a bot check. Try again in a bit, or check Settings > Diagnostics for the exact stage that failed.';
   }
   if (/login|log in|sign in|age|private|unavailable in your country|region/i.test(msg)) {
-    return 'YouTube Music refused this track anonymously (login, age, or region restriction). Showing previews instead.';
+    return 'YouTube Music refused this track anonymously (login, age, or region restriction).';
   }
   if (/failed to fetch|networkerror|cors|load failed/i.test(msg)) {
-    return 'Could not reach YouTube Music from the browser (CORS/network). Full songs work in the desktop app; showing previews instead.';
+    return 'Could not reach YouTube Music (network/CORS). Full songs work in the desktop app; check Settings > Diagnostics.';
   }
   if (/po.?token|attestation/i.test(msg)) {
-    return 'YouTube is demanding a proof-of-origin token from this connection. Showing previews instead.';
+    return 'YouTube is demanding a proof-of-origin token from this connection. Try again later, or check Settings > Diagnostics.';
   }
-  return `YouTube Music provider failed: ${msg || 'unknown error'}. Showing previews instead.`;
+  return `YouTube Music failed: ${msg || 'unknown error'}. Check Settings > Diagnostics for details.`;
 }
 
 function textOf(value) {
@@ -534,10 +524,138 @@ export function routeMediaProbeUrl(url) {
 // names; vite.config.js restores them on the upstream request.
 const FORBIDDEN_HEADERS = ['cookie', 'user-agent', 'origin', 'referer'];
 
+const DESKTOP_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+/**
+ * Normalize a fetch call for the desktop Rust transport.
+ *
+ * Root cause of the v0.6.0/v0.6.1 desktop preview bug, end to end:
+ * youtubei.js only sets User-Agent/Origin when Platform.shim.server is
+ * true (Node). In the Tauri webview it does not, because a browser fetch
+ * would add them itself. But plugin-http does not send from the browser:
+ * its JS runs init headers through `new Headers()` + `new Request()` in
+ * WebView2, which silently strip forbidden headers (User-Agent, Origin,
+ * Referer, Cookie), then reqwest in Rust sends no User-Agent at all.
+ * YouTube bot-checked those anonymous-looking Innertube calls, search /
+ * findFull failed, and the catalog fell back to 30-second previews.
+ * Normalizing to a plain object (v0.6.1) changed nothing, because the
+ * plugin re-wrapped it in Headers. So desktop requests now go through
+ * the app's own Rust `ytm_fetch` command with headers as a plain JSON
+ * array — nothing in the webview ever constructs Headers/Request from
+ * them, and Rust sets them verbatim.
+ *
+ * Handles every shape youtubei.js (and our own code) produces: string /
+ * URL / Request input, Headers / array / plain-object headers, and
+ * string / URLSearchParams / ArrayBuffer / typed-array / Blob bodies.
+ * Exported for tests.
+ */
+export async function normalizeTauriRequest(input, init) {
+  const url = typeof input === 'string' || input instanceof URL
+    ? String(input)
+    : input?.url ?? String(input);
+  const byLower = new Map();
+  const collect = (source) => {
+    if (!source) return;
+    const entries = typeof source.entries === 'function' && !Array.isArray(source)
+      ? source.entries()
+      : Array.isArray(source) ? source : Object.entries(source);
+    for (const [name, value] of entries) {
+      if (value === undefined || value === null) continue;
+      byLower.set(String(name).toLowerCase(), [String(name), String(value)]);
+    }
+  };
+  collect(input?.headers);
+  collect(init?.headers);
+  const has = (name) => byLower.has(name);
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { /* keep empty */ }
+  if (/(^|\.)youtube\.com$/.test(host) || host === 'youtubei.googleapis.com') {
+    if (!has('user-agent')) byLower.set('user-agent', ['User-Agent', DESKTOP_USER_AGENT]);
+    if (!has('origin')) byLower.set('origin', ['Origin', 'https://www.youtube.com']);
+    if (!has('referer')) byLower.set('referer', ['Referer', 'https://www.youtube.com/']);
+  }
+  const method = String(init?.method ?? input?.method ?? 'GET').toUpperCase();
+  let rawBody = init?.body ?? undefined;
+  if (rawBody === undefined && input?.clone && !['GET', 'HEAD'].includes(method)) {
+    rawBody = await input.clone().text().catch(() => undefined) || undefined;
+  }
+  let body = null;
+  let bodyBase64 = null;
+  if (rawBody !== undefined && rawBody !== null && !['GET', 'HEAD'].includes(method)) {
+    if (typeof rawBody === 'string') body = rawBody;
+    else if (rawBody instanceof URLSearchParams) {
+      body = rawBody.toString();
+      if (!has('content-type')) byLower.set('content-type', ['Content-Type', 'application/x-www-form-urlencoded;charset=UTF-8']);
+    } else if (rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody)) {
+      const bytes = rawBody instanceof ArrayBuffer
+        ? new Uint8Array(rawBody)
+        : new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+      bodyBase64 = bytesToBase64(bytes);
+    } else if (typeof Blob !== 'undefined' && rawBody instanceof Blob) {
+      bodyBase64 = bytesToBase64(new Uint8Array(await rawBody.arrayBuffer()));
+      if (rawBody.type && !has('content-type')) byLower.set('content-type', ['Content-Type', rawBody.type]);
+    } else {
+      throw new Error(`Unsupported request body type for desktop transport: ${rawBody?.constructor?.name ?? typeof rawBody}`);
+    }
+  }
+  const headers = [...byLower.values()];
+  const probe = /(^|\.)googlevideo\.com$/.test(host)
+    || headers.some(([name]) => name.toLowerCase() === 'range');
+  return { url, init: { method, headers, body, bodyBase64, probe } };
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+/** Stage label for diagnostics, from a request URL (no query: ids stay out). */
+export function diagnosticStage(url, probe = false) {
+  let parsed;
+  try { parsed = new URL(url); } catch { return 'request'; }
+  if (probe || /(^|\.)googlevideo\.com$/.test(parsed.hostname)) return 'stream-probe';
+  if (parsed.pathname.includes('/sw.js_data')) return 'visitor-session';
+  if (parsed.pathname.includes('/youtubei/v1/player')) return 'player';
+  if (parsed.pathname.includes('/youtubei/v1/search')) return 'search';
+  if (parsed.pathname.includes('/youtubei/v1/browse')) return 'browse';
+  if (parsed.pathname.includes('/youtubei/v1/next')) return 'next';
+  if (parsed.pathname.includes('/youtubei/v1/config')) return 'innertube-config';
+  if (parsed.pathname.includes('/s/player/') || parsed.pathname.includes('iframe_api')) return 'player-script';
+  return `request ${parsed.hostname}${parsed.pathname}`;
+}
+
+/**
+ * Rebuild a fetch Response from the Rust transport result. Exported for
+ * tests. Null-body statuses and probe results carry no body.
+ */
+export function tauriResponse({ status, statusText = '', url = '', headers = [], body = '' }) {
+  const nullBody = [101, 103, 204, 205, 304].includes(status) || body === '' || body === null;
+  const response = new Response(nullBody ? null : body, { status, statusText, headers });
+  try { Object.defineProperty(response, 'url', { value: url }); } catch { /* read-only in some engines */ }
+  return response;
+}
+
 async function makeFetch(mode) {
   if (mode === 'tauri') {
-    const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http');
-    return tauriFetch;
+    const { invoke } = await import('@tauri-apps/api/core');
+    return async (input, init) => {
+      const { url, init: req } = await normalizeTauriRequest(input, init);
+      const stage = diagnosticStage(url, req.probe);
+      try {
+        const result = await invoke('ytm_fetch', {
+          method: req.method, url, headers: req.headers,
+          body: req.body, bodyBase64: req.bodyBase64, probe: req.probe,
+        });
+        diagnostics.record(stage, result.status < 400, `${req.method} HTTP ${result.status}`);
+        return tauriResponse(result);
+      } catch (err) {
+        diagnostics.record(stage, false, `${req.method} ${err?.message ?? err}`);
+        throw err;
+      }
+    };
   }
   if (mode === 'dev-proxy') {
     return async (input, init) => {
@@ -849,9 +967,11 @@ export async function resolveStreamCandidates(candidates, probe) {
         throw err;
       }
       console.info(`[Beatnova/YTM] ${client}: OK${result.itag ? ` itag ${result.itag}` : ''}${result.muxed ? ' (muxed)' : ''}, probe ${verdict.status}`);
+      diagnostics.record(`stream:${client}`, true, `itag ${result.itag ?? '?'}${result.muxed ? ' muxed' : ''}, probe ${verdict.status}`);
       return { ...result, client };
     } catch (err) {
       console.info(`[Beatnova/YTM] ${client}: failed — ${err?.message ?? err}`);
+      diagnostics.record(`stream:${client}`, false, String(err?.message ?? err));
       failures.push({ client, error: err });
     }
   }
@@ -877,7 +997,6 @@ export const youtubeMusicProvider = {
   },
 
   async search(query, { limit = 30, signal } = {}) {
-    if (!isYtmEnabled()) return [];
     const { available, mode, reason } = ytmAvailability();
     if (!available) throw new YtmUnavailableError(reason);
     const cacheKey = `${query.trim().toLowerCase()}|${limit}`;
@@ -888,6 +1007,7 @@ export const youtubeMusicProvider = {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       const result = await withTimeout(yt.music.search(query, { type: 'song' }), 20000, 'YouTube Music search');
       const tracks = parseMusicSearchResults(result, { limit });
+      diagnostics.record('search', true, `${tracks.length} full songs`);
       searchCache.set(cacheKey, { at: Date.now(), tracks });
       return tracks;
     } catch (err) {
@@ -904,11 +1024,11 @@ export const youtubeMusicProvider = {
    * Grouped search: artists (ranked, exact name first), albums and
    * songs from parallel type-filtered searches. Partial failure still
    * returns the groups that answered; total failure throws classified.
-   * Disabled provider / empty query -> empty groups, like search().
+   * Empty query -> empty groups, like search().
    */
   async searchGrouped(query, { limit = 20 } = {}) {
     const empty = { artists: [], albums: [], songs: [] };
-    if (!isYtmEnabled() || !String(query ?? '').trim()) return empty;
+    if (!String(query ?? '').trim()) return empty;
     const { available, mode, reason } = ytmAvailability();
     if (!available) throw new YtmUnavailableError(reason);
     const cacheKey = `grouped|${query.trim().toLowerCase()}|${limit}`;
@@ -970,9 +1090,6 @@ export const youtubeMusicProvider = {
    */
   async getArtistPage(artistId) {
     if (!String(artistId ?? '').trim()) throw new Error('Artist id is required');
-    if (!isYtmEnabled()) {
-      throw new YtmUnavailableError('YouTube Music provider is disabled in Settings.');
-    }
     const { available, mode, reason } = ytmAvailability();
     if (!available) throw new YtmUnavailableError(reason);
     const cacheKey = `artist|${artistId}`;
@@ -1009,9 +1126,6 @@ export const youtubeMusicProvider = {
    */
   async getAlbumPage(albumId) {
     if (!String(albumId ?? '').trim()) throw new Error('Album id is required');
-    if (!isYtmEnabled()) {
-      throw new YtmUnavailableError('YouTube Music provider is disabled in Settings.');
-    }
     const { available, mode, reason } = ytmAvailability();
     if (!available) throw new YtmUnavailableError(reason);
     const cacheKey = `album|${albumId}`;
@@ -1034,7 +1148,6 @@ export const youtubeMusicProvider = {
    * curated searches. Disabled -> []; total failure throws classified.
    */
   async getTrending() {
-    if (!isYtmEnabled()) return [];
     const { available, mode, reason } = ytmAvailability();
     if (!available) throw new YtmUnavailableError(reason);
     const cached = catalogCached('trending');
@@ -1073,11 +1186,11 @@ export const youtubeMusicProvider = {
 
   /**
    * Plain lyrics text for a video id (raw or ytmusic:-prefixed), or
-   * null when YouTube Music has none / the provider is disabled.
+   * null when YouTube Music has none.
    */
   async getLyricsText(videoId) {
     const id = String(videoId ?? '').replace(/^ytmusic:/, '').trim();
-    if (!id || !isYtmEnabled()) return null;
+    if (!id) return null;
     const { available, mode, reason } = ytmAvailability();
     if (!available) throw new YtmUnavailableError(reason);
     const cacheKey = `lyrics|${id}`;
@@ -1166,6 +1279,7 @@ export const youtubeMusicProvider = {
     try {
       visitorData = await ensureVisitorData(fetchImpl);
     } catch (err) {
+      diagnostics.record('visitor-session', false, String(err?.message ?? err));
       console.info(`[Beatnova/YTM] visitor session: failed — ${err?.message ?? err} (continuing without)`);
     }
 

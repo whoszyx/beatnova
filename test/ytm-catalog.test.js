@@ -8,7 +8,6 @@ import {
   parseAlbumPage,
   parseExploreSections,
   parseLyricsText,
-  setYtmEnabled,
   youtubeMusicProvider,
   YtmUnavailableError,
 } from '../src/providers/youtube-music.js';
@@ -347,36 +346,11 @@ test('parseLyricsText: shelf description to plain text or null', () => {
   assert.equal(parseLyricsText('  plain  '), 'plain');
 });
 
-test('provider guards: empty input and disabled provider never hit network', async () => {
+test('provider guards: empty input never hits network', async () => {
   assert.deepEqual(await youtubeMusicProvider.searchGrouped('  '), {
     artists: [], albums: [], songs: [],
   });
   assert.equal(await youtubeMusicProvider.getLyricsText(''), null);
   await assert.rejects(youtubeMusicProvider.getArtistPage(''), /Artist id is required/);
   await assert.rejects(youtubeMusicProvider.getAlbumPage(null), /Album id is required/);
-
-  const store = new Map();
-  globalThis.localStorage = {
-    getItem: (key) => store.get(key) ?? null,
-    setItem: (key, value) => store.set(key, value),
-    removeItem: (key) => store.delete(key),
-  };
-  try {
-    setYtmEnabled(false);
-    assert.deepEqual(await youtubeMusicProvider.searchGrouped('adele'), {
-      artists: [], albums: [], songs: [],
-    });
-    assert.deepEqual(await youtubeMusicProvider.getTrending(), []);
-    assert.equal(await youtubeMusicProvider.getLyricsText('kJQP7kiw5Fk'), null);
-    await assert.rejects(
-      youtubeMusicProvider.getArtistPage('UCsaad'),
-      (err) => err instanceof YtmUnavailableError && /disabled/.test(err.message),
-    );
-    await assert.rejects(
-      youtubeMusicProvider.getAlbumPage('MPREb_vida'),
-      (err) => err instanceof YtmUnavailableError && /disabled/.test(err.message),
-    );
-  } finally {
-    delete globalThis.localStorage;
-  }
 });

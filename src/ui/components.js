@@ -35,11 +35,6 @@ export { playPause };
 // Without an artist page to open, the name searches for the artist.
 export const artistLink = (t) => `<a href="${t.artistId ? link.artist(t.artistId) : link.search(t.artist)}">${esc(t.artist)}</a>`;
 
-export function previewTag(ctx, track) {
-  const short = track.isPreview && (track.previewOnly || !ctx.catalog.fullAvailable());
-  return short ? '<span class="tag" title="Only a 30-second preview is available">Preview</span>' : '';
-}
-
 export function likeButton(ctx, track, size = 20) {
   const on = ctx.store.isLiked(track.id);
   return `<button class="icon-btn like" data-act="like" data-like="${esc(track.id)}" aria-pressed="${on}" aria-label="${on ? 'Remove from' : 'Add to'} liked songs">
@@ -47,7 +42,7 @@ export function likeButton(ctx, track, size = 20) {
 }
 
 export function trackRow(ctx, track, index, listId, { number = index + 1, cover = true, album = true } = {}) {
-  const time = track.isPreview && !ctx.catalog.fullAvailable() ? '0:30' : fmtTime(track.durationMs ?? track.full?.durationMs);
+  const time = fmtTime(track.durationMs);
   return `
     <div class="row ${cover ? '' : 'no-cover'} ${album ? '' : 'no-album'}" role="listitem" data-track="${esc(track.id)}" data-list="${listId}" data-index="${index}">
       <button class="row-play" data-act="play-list" aria-label="Play ${esc(track.title)}">
@@ -55,7 +50,7 @@ export function trackRow(ctx, track, index, listId, { number = index + 1, cover 
       </button>
       ${cover ? art(track.artwork, { size: 96, cls: 'row-art' }) : ''}
       <div class="row-main"><div class="row-title">${esc(track.title)}</div>
-        <div class="row-sub">${previewTag(ctx, track)}${artistLink(track)}</div></div>
+        <div class="row-sub">${artistLink(track)}</div></div>
       ${album ? `<div class="row-album">${track.albumId && track.album ? `<a href="${link.album(track.albumId)}">${esc(track.album)}</a>` : esc(track.album)}</div>` : ''}
       ${likeButton(ctx, track, 18)}
       <span class="row-time">${time}</span>
@@ -75,7 +70,7 @@ export function trackCard(ctx, track, index, listId, { rank = false } = {}) {
         ${art(track.artwork)}${rank ? `<b class="rank">${index + 1}</b>` : ''}<span class="fab">${playPause(22)}</span>
       </button>
       <div class="card-title">${esc(track.title)}</div>
-      <div class="card-sub">${previewTag(ctx, track)}${artistLink(track)}</div>
+      <div class="card-sub">${artistLink(track)}</div>
     </article>`;
 }
 

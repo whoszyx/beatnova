@@ -1,4 +1,4 @@
-// Authentication helpers: Google / Discord OAuth (implicit flow) + guest.
+// Authentication helpers: Discord OAuth (implicit flow) + guest.
 //
 // Pure and testable: no DOM access, storage and fetch are injected.
 // The app flow is:
@@ -15,11 +15,6 @@
 export const SESSION_KEY = 'beatnova.session.v1';
 
 const PROVIDERS = {
-  google: {
-    authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
-    scope: 'openid email profile',
-    profileUrl: 'https://www.googleapis.com/oauth2/v3/userinfo',
-  },
   discord: {
     authUrl: 'https://discord.com/oauth2/authorize',
     scope: 'identify email',
@@ -79,23 +74,6 @@ export function parseAuthCallback(hashOrUrl) {
 // with email/avatarUrl null when the provider did not supply them.
 // Parsers return null for payloads without a usable id.
 
-export function parseGoogleProfile(json) {
-  if (!json || typeof json !== 'object' || !json.sub) return null;
-  const email = typeof json.email === 'string' && json.email ? json.email : null;
-  const name =
-    (typeof json.name === 'string' && json.name.trim()) ||
-    (typeof json.given_name === 'string' && json.given_name.trim()) ||
-    (email ? email.split('@')[0] : '') ||
-    'Google user';
-  return {
-    provider: 'google',
-    id: String(json.sub),
-    name,
-    email,
-    avatarUrl: typeof json.picture === 'string' && json.picture ? json.picture : null,
-  };
-}
-
 export function parseDiscordProfile(json) {
   if (!json || typeof json !== 'object' || !json.id) return null;
   const id = String(json.id);
@@ -142,7 +120,7 @@ export async function fetchProfile(provider, accessToken, fetchImpl = globalThis
     throw err;
   }
   const json = await res.json();
-  const profile = provider === 'google' ? parseGoogleProfile(json) : parseDiscordProfile(json);
+  const profile = parseDiscordProfile(json);
   if (!profile) throw new Error(`${provider} profile response had no usable id`);
   return profile;
 }

@@ -1,15 +1,15 @@
-// OAuth client configuration.
+// OAuth client configuration (Discord only).
 //
-// Client IDs are public identifiers (not secrets) for the implicit flow
-// used by src/auth.js. They come from Vite env vars at build time:
+// The Discord client ID is a public identifier (not a secret) for the
+// implicit flow used by src/auth.js, so the official Beatnova Discord
+// application ID is baked in as the default and sign-in works out of
+// the box with no .env. Forks can override it at build time:
 //
-//   VITE_GOOGLE_CLIENT_ID=...    (Google Cloud Console, OAuth web client)
 //   VITE_DISCORD_CLIENT_ID=...   (Discord Developer Portal, application ID)
 //
 // In Node (tests) `import.meta.env` is undefined, so optional chaining
-// yields nulls instead of throwing. In the Vite build it is replaced
-// with the real env object. A provider with no client ID gets no sign-in
-// button (a profile on this device always works).
+// falls back to the default instead of throwing.
+export const DEFAULT_DISCORD_CLIENT_ID = '1587983244438143059';
 
 function cleanId(value) {
   const id = typeof value === 'string' ? value.trim() : '';
@@ -17,13 +17,14 @@ function cleanId(value) {
 }
 
 export const AUTH_CONFIG = Object.freeze({
-  google: Object.freeze({ clientId: cleanId(import.meta.env?.VITE_GOOGLE_CLIENT_ID) }),
-  discord: Object.freeze({ clientId: cleanId(import.meta.env?.VITE_DISCORD_CLIENT_ID) }),
+  discord: Object.freeze({
+    clientId: cleanId(import.meta.env?.VITE_DISCORD_CLIENT_ID) ?? DEFAULT_DISCORD_CLIENT_ID,
+  }),
 });
 
-// Accepts the AUTH_CONFIG shape ({ google: { clientId } }) and, for
-// convenience in tests/callers, flat shapes ({ googleClientId } or
-// { google: '<id>' }).
+// Accepts the AUTH_CONFIG shape ({ discord: { clientId } }) and, for
+// convenience in tests/callers, flat shapes ({ discordClientId } or
+// { discord: '<id>' }).
 export function isProviderConfigured(config, provider) {
   if (!config || typeof provider !== 'string') return false;
   const entry = config[provider];

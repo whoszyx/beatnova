@@ -12,7 +12,7 @@ test('normalizeSettings always returns a complete, valid object', () => {
     normalizeSettings({ theme: 'neon', density: 'roomy', fade: 3, speed: 9, country: 'USA', sidebarCollapsed: 'yes' }),
     { ...DEFAULT_SETTINGS },
   );
-  const custom = { theme: 'system', density: 'compact', sidebarCollapsed: true, motion: false, autoplay: false, fade: 4, speed: 1.25, country: 'fr' };
+  const custom = { theme: 'system', density: 'compact', sidebarCollapsed: true, motion: false, autoplay: false, discordRpc: true, fade: 4, speed: 1.25, country: 'fr' };
   assert.deepEqual(normalizeSettings(custom), custom);
 });
 

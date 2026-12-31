@@ -11,13 +11,16 @@ player, and catalogs plug in as providers anyone can contribute.
 No ads. No tracking. No password. Pick a name and press play; your library
 stays on your device.
 
-> **Honest status:** the **YouTube Music provider plays full songs**
-> (anonymous, unofficial Innertube) in the **desktop app** and in
-> **web dev** (`npm run dev`, via a dev proxy). A deployed web build
-> can't call Innertube (no CORS headers), so there Beatnova honestly
-> falls back to badged **30-second iTunes previews**. YouTube can bot-block some IPs (datacenter/VPN) or
-> demand login/PO token at any time — failures degrade to previews with
-> a clear message, never a crash. Using YouTube Music this way may
+> **Honest status:** Beatnova is **full songs only** — there are no
+> 30-second previews anywhere. The **YouTube Music provider**
+> (anonymous, unofficial Innertube) powers search, albums, artists,
+> charts and genres in the **desktop app** and in **web dev**
+> (`npm run dev`, via a dev proxy). A deployed web build can't call
+> Innertube (no CORS headers), so there it shows an honest error
+> instead of music. YouTube can bot-block some IPs (datacenter/VPN) or
+> demand login/PO token at any time — failures show a clear error with
+> retry (Settings > Diagnostics has the exact stage that failed),
+> never a crash and never a preview. Using YouTube Music this way may
 > violate YouTube's Terms of Service; Beatnova is not affiliated with
 > YouTube or Google. Details: [docs/providers.md](docs/providers.md).
 
@@ -26,16 +29,17 @@ stays on your device.
 - **Strictly black and white.** Black theme, White theme, or match your
   device (top-bar switch, `T`, or Settings). Only cover art keeps color.
   The seek bar is drawn as wave bars, like the logo.
-- **Full songs** through the YouTube Music provider (desktop + web dev).
-  Press play on a chart entry and Beatnova finds the full recording first.
+- **Full songs only** through the YouTube Music provider (desktop + web
+  dev): search any song, open any artist or album, play it all. No
+  previews, no 30-second clips.
 - **Home** with your recent songs, live top songs, the genres you choose
   (Moroccan, Raï, Afrobeats, French rap and more) — and, once you have
   listened, recommendations from your own listening: Continue listening,
   your top tracks and artists this week, Jump back in, and Because you
   listened to. Worked out on this device from your listening data;
   nothing is sent anywhere (Settings > Your data to export or clear it).
-- **Explore and Charts**: grouped search, 18 genres, and a daily Top 50 for
-  17 countries.
+- **Explore and Charts**: grouped search, 18 genres, and Top 50 trending
+  full songs.
 - **Artist and album pages** that work on every host, with follow and save.
 - **Library**: playlists with covers, filter, sort and undo; saved albums;
   followed artists; listening history.
@@ -43,8 +47,11 @@ stays on your device.
   fades, speed, media keys, and similar songs when the queue ends.
 - **Full screen player** with synced lyrics; click a line to jump to it.
 - **Profiles**: several people can share a device, each with their own
-  library. Optional Google/Discord sign-in with your own client IDs
+  library. Discord sign-in built in, no setup
   ([docs/auth.md](docs/auth.md)).
+- **Discord Rich Presence** (desktop): the song you are playing shows
+  on your Discord profile with cover and progress, like Spotify.
+  Toggle in Settings > Playback; needs the Discord desktop app open.
 - **Settings that do something**: Black, White or matching theme, spacing,
   animations, home genres, backup and restore.
 - **Keyboard shortcuts** (press `?`), phone layout, reduced motion.
@@ -90,7 +97,7 @@ npm run desktop:build            # installer
 
 Prerequisites (Rust, WebView2 on Windows, …) and current status:
 [docs/desktop.md](docs/desktop.md). Sign-in (device profiles, optional
-Google/Discord): [docs/auth.md](docs/auth.md).
+Discord): [docs/auth.md](docs/auth.md).
 
 ## Your data and privacy
 
@@ -107,7 +114,8 @@ Settings > Your data; deleting a profile deletes its data with it.
 src/
   app.js               State, routing and painting (vanilla JS, no framework)
   actions.js           What every button, form and field does, in one table
-  catalog.js           One place to ask for music; finds full versions
+  catalog.js           One place to ask for music; full songs only
+  diagnostics.js       Last YouTube Music stages, copyable from Settings
   views/               One file per kind of page
   ui/                  Icons, shared markup, menus, dialogs, wave bars
   player/controller.js Audio, retries, fades, sleep timer, media keys
@@ -116,13 +124,12 @@ src/
   events.js            Listening events + home recommendation ranking
   profiles.js          Profiles on this device
   customize.js         Device settings
-  auth.js              Google/Discord OAuth helpers
+  auth.js              Discord OAuth helpers
   lyrics.js            LRCLIB synced lyrics + LRC parsing
   style.css            Design tokens and layout
   providers/
     index.js           Registry + search-all fan-out + merge/dedupe
     youtube-music.js   YouTube Music (Innertube): full songs, anonymous
-    itunes.js          iTunes: 30s previews, charts, artists, albums
 src-tauri/             Desktop shell (Tauri v2)
 test/                  node:test suites
 docs/                  Provider, desktop, and auth guides
@@ -138,9 +145,9 @@ lives in framework-free modules.
 A Metrolist-style full-song client needs the unofficial YouTube Music
 (Innertube) API — powerful, but fragile and ToS-gray. Beatnova isolates
 that risk in a **provider**: if YouTube changes the rules tomorrow, the
-player, library, charts, and preview provider keep working, and
-the YTM provider can be fixed, disabled, or removed without touching
-core. Same for every future catalog.
+player, library and charts keep working, and the YTM provider can be
+fixed or replaced without touching core. Same for every future
+full-song catalog.
 
 ## Roadmap
 
@@ -149,9 +156,9 @@ core. Same for every future catalog.
 - [ ] SoundCloud + Jamendo providers
 - [x] Synced lyrics (LRCLIB + YouTube Music fallback)
 - [x] Artist/album pages, trending, grouped search
-- [x] Profiles, plus Google/Discord sign-in (bring your own OAuth IDs)
+- [x] Profiles, plus Discord sign-in (works out of the box)
 - [ ] Downloads / offline cache
-- [ ] Discord Rich Presence (desktop)
+- [x] Discord Rich Presence (desktop)
 - [ ] Listen-together rooms
 - [ ] Arabic / French / English UI
 - [ ] Mobile (Tauri mobile or PWA)
@@ -166,5 +173,4 @@ Desktop build verification on Windows/macOS/Linux is also very welcome.
 
 [MIT](LICENSE) © zyx
 
-Beatnova is not affiliated with Apple, YouTube, Google, or Spotify.
-iTunes previews are provided by Apple's public Search API.
+Beatnova is not affiliated with YouTube, Google, or Spotify.

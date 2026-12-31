@@ -14,7 +14,7 @@ export const myProvider = {
   id: 'myprovider',              // unique, lowercase, used in track ids
   name: 'My Provider',           // shown in the UI
   description: 'One honest line about what this plays.',
-  isPreviewProvider: false,      // true if streams are short previews
+  isPreviewProvider: false,      // must stay false: full songs only
 
   // Required: search the catalog. Return Track[] (see below).
   // Respect the AbortSignal so stale searches can be cancelled.
@@ -32,7 +32,7 @@ Register it in `src/providers/index.js`:
 
 ```js
 import { myProvider } from './myprovider.js';
-export const providers = [youtubeMusicProvider, itunesProvider, myProvider];
+export const providers = [youtubeMusicProvider, myProvider];
 ```
 
 That's it. Search, queue, playlists, liked songs, and the player all work
@@ -50,15 +50,16 @@ with your tracks automatically.
   artwork: 'https://…/400x400.jpg', // or null — UI draws a gradient tile
   durationMs: 213000,       // full track length, or null if unknown
   streamUrl: 'https://…',   // playable URL, or null if resolved lazily
-  isPreview: false,         // true → UI badges it "30s preview"
+  isPreview: false,         // always false; preview tracks are dropped
   sourceUrl: 'https://…'    // optional link back to the source
 }
 ```
 
 Rules that keep the app honest and robust:
 
-- **Badge previews.** If your stream is a short preview, set `isPreview: true`.
-  Never present a preview as a full song.
+- **Full songs only.** Beatnova has no previews. If your source only
+  exposes short clips, it does not belong here; never present a preview
+  as a full song.
 - **Stable ids.** Liked songs and playlists persist track metadata by id.
   If your ids change between sessions, users' libraries break.
 - **Fail soft.** Throw on network errors; the registry catches per-provider
@@ -66,16 +67,15 @@ Rules that keep the app honest and robust:
 - **No keys in the repo.** If your provider needs an API key, read it from
   user settings / environment and document how users get their own.
 - **Respect the source's terms.** Document any ToS caveats in your provider
-  file header, like `src/providers/itunes.js` does.
+  file header, like `src/providers/youtube-music.js` does.
 
 ## Shipped providers
 
 | Provider | File | Plays | Notes |
 |---|---|---|---|
 | YouTube Music | `src/providers/youtube-music.js` | Full songs (anonymous) | Innertube via `youtubei.js`; see CORS matrix + ToS note below |
-| iTunes Previews | `src/providers/itunes.js` | Official 30s previews | Also charts, artist and album pages. No key; endpoint sends `Access-Control-Allow-Origin: *`, so no proxy needed; fallback when YTM fails |
 
-Search merges all providers: full songs first, then previews — and a preview is dropped when the same song exists in full.
+Search merges providers and drops anything flagged as a preview.
 One provider failing never sinks search; its error is shown honestly.
 
 ### YouTube Music provider + CORS matrix
@@ -85,9 +85,9 @@ decides how (or whether) this provider works:
 
 | Runtime | How it connects | Full songs? |
 |---|---|---|
-| Tauri desktop | `@tauri-apps/plugin-http` fetch from Rust (scoped to YouTube hosts in `src-tauri/capabilities/default.json`) | ✅ intended path |
+| Tauri desktop | The app's Rust `ytm_fetch` command (headers as plain JSON, host allowlist in Rust) | ✅ intended path |
 | Web dev (`npm run dev`) | Vite dev proxy routes by host: `www.youtube.com` → `/yt-player`, `music.youtube.com` → `/ytm-proxy` (see `vite.config.js`) | ✅ for development |
-| Deployed web | Browser fetch is CORS-blocked | ❌ provider reports unavailable; 30-second previews |
+| Deployed web | Browser fetch is CORS-blocked | ❌ provider reports unavailable; honest error, no previews |
 | Node (`npm run test:live`) | Direct fetch | ✅ if the IP isn't bot-blocked |
 
 Stream resolution follows the Metrolist/InnerTubeX behavior model
@@ -110,8 +110,17 @@ no GPL code copied):
    and refused URLs fall through to the next client. If the whole
    chain is session-refused (`LOGIN_REQUIRED` / CDN 403), the visitor
    session is replaced once and the chain retries.
-4. Per-client attempts log to the console as `[Beatnova/YTM] CLIENT: …`
-   and `npm run test:live` prints the winning client.
+4. Per-client attempts log to the console as `[Beatnova/YTM] CLIENT: …`,
+   are recorded in Settings > Diagnostics (copyable, no tokens/stream
+   URLs), and `npm run test:live` prints the winning client.
+
+Desktop transport note: tauri-plugin-http cannot carry Innertube's
+identity headers — its JS wraps them in `new Headers()`/`new Request()`
+inside WebView2, which strip forbidden headers (User-Agent, Origin,
+Referer, Cookie), and reqwest sends no User-Agent of its own, so
+YouTube bot-checked desktop requests and playback fell back to
+previews. The `ytm_fetch` Rust command receives headers as a plain
+JSON array and sets them verbatim; that is the whole fix.
 
 Sources: yt-dlp's public `INNERTUBE_CLIENTS` definitions
 (https://github.com/yt-dlp/yt-dlp/commit/7940e14e3fdda9b6030053bc5800060e0e416ce1
@@ -124,7 +133,7 @@ on some VPNs. YouTube may demand a PO token or login at any time, and
 YouTube Music is region-restricted. The provider is anonymous-only (no
 login/cookie handling), caches searches (5 min) and stream URLs
 (30 min, refetched once on playback error), times out hung requests,
-and can be turned off in Settings → Playback.
+and its failures are visible in Settings → Diagnostics.
 
 > **ToS note:** accessing YouTube Music via Innertube may violate
 > YouTube's Terms of Service. Beatnova is not affiliated with, funded,

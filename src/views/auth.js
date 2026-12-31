@@ -1,6 +1,5 @@
-// The way in: pick a profile on this device or make one. Google/Discord
-// appear only when their client IDs are configured (docs/auth.md), so
-// there is never a sign-in button that cannot sign you in.
+// The way in: Continue with Discord, or pick/make a profile on this
+// device. Discord is the only OAuth provider (docs/auth.md).
 
 import { esc } from '../ui/html.js';
 import { icon, logo } from '../ui/icons.js';
@@ -13,7 +12,7 @@ export function avatar(profile, cls = '') {
 }
 
 const oauth = (providers, state, isDesktop) => (providers.length ? `
-  <div class="oauth">${providers.map((p) => `<button type="button" class="btn wide" data-act="oauth" data-value="${p}">Continue with ${p === 'google' ? 'Google' : 'Discord'}</button>`).join('')}</div>
+  <div class="oauth">${providers.map((p) => `<button type="button" class="btn wide" data-act="oauth" data-value="${p}">Continue with Discord</button>`).join('')}</div>
   ${isDesktop && state.authDesktop ? `
   <form data-submit="oauth-paste">
     <p class="note">Sign-in opened in your browser. After you approve, the browser lands on a 127.0.0.1 page that may not load — copy the whole address from the address bar and paste it here. If the browser did not open, copy this link into it first:</p>

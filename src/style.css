@@ -565,3 +565,11 @@ input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
 @media (prefers-reduced-motion: reduce) {
   *, *::before { animation: none !important; transition: none !important; }
 }
+
+/* Settings > Diagnostics log */
+.diag-log {
+  margin: 14px 0 4px; padding: 14px 16px; overflow-x: auto;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 12px;
+  color: var(--ink); font: 12px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap; word-break: break-word;
+}

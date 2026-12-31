@@ -6,8 +6,8 @@ import { defineConfig } from 'vite';
 // (YouTube Music) sends no CORS headers, so the dev server forwards
 // those requests server-side with fetch. Deployed web builds have no
 // proxy — the YouTube Music provider reports unavailable there and
-// Beatnova falls back to previews. Desktop uses Tauri's
-// HTTP plugin instead.
+// Beatnova shows an honest error (full songs only, no previews).
+// Desktop uses the Rust ytm_fetch command instead.
 //
 // Routes are by HOST (see routeDevProxyUrl in
 // src/providers/youtube-music.js): youtubei.js fetches session data,

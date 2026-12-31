@@ -7,7 +7,8 @@ import { toast, openMenu, openDialog } from './ui/overlays.js';
 import { link } from './ui/components.js';
 import { SORTS, arrange } from './views/collection.js';
 import { DEFAULT_SHELVES } from './catalog.js';
-import { setYtmEnabled, isYtmEnabled } from './providers/youtube-music.js';
+import { diagnostics } from './diagnostics.js';
+import { VERSION } from './views/settings.js';
 
 const SETTING_NUMBERS = new Set(['fade', 'speed']);
 
@@ -248,12 +249,35 @@ export function createActions(ctx) {
     },
     'toggle-setting': (el) => {
       const { key } = el.dataset;
-      if (key !== 'ytm') { ctx.updateSettings({ [key]: !ctx.settings[key] }); return; }
-      setYtmEnabled(!isYtmEnabled());
-      ctx.forgetCatalog();
-      ctx.render();
-      toast(isYtmEnabled() ? 'Full songs on' : 'Full songs off. Playing 30-second previews.');
+      ctx.updateSettings({ [key]: !ctx.settings[key] });
     },
+    'diag-test': async () => {
+      toast('Checking YouTube Music…');
+      try {
+        const tracks = await ctx.catalog.songs('Saad Lamjarred', { limit: 3, force: true });
+        diagnostics.record('connection-check', tracks.length > 0, `${tracks.length} full songs found`);
+        toast(tracks.length ? 'YouTube Music works — full songs found.' : 'YouTube Music answered with no songs. Copy the log in Diagnostics.');
+      } catch (err) {
+        diagnostics.record('connection-check', false, err.message);
+        toast('YouTube Music check failed. Copy the log in Diagnostics.');
+      }
+      ctx.render();
+    },
+    'copy-diagnostics': async () => {
+      const text = diagnostics.format({ version: VERSION, env: ctx.catalog.ytmStatus().mode });
+      try {
+        await navigator.clipboard.writeText(text);
+        toast('Diagnostics log copied. Paste it wherever you are reporting the problem.');
+      } catch {
+        const area = Object.assign(document.createElement('textarea'), { value: text });
+        document.body.append(area);
+        area.select();
+        const copied = document.execCommand?.('copy');
+        area.remove();
+        toast(copied ? 'Diagnostics log copied.' : 'Copy failed — the log is shown above.');
+      }
+    },
+    'clear-diagnostics': () => { diagnostics.clear(); ctx.render(); toast('Diagnostics cleared'); },
     'toggle-shelf': (el) => {
       const now = ctx.store.shelves ?? [...DEFAULT_SHELVES];
       const id = el.dataset.value;

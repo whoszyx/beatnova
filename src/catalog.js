@@ -1,38 +1,40 @@
-// Catalog: one place the UI asks for music, whichever provider answers.
+// Catalog: one place the UI asks for music.
 //
-// Full songs come from YouTube Music where it can run (desktop + dev).
-// Charts, genre shelves and the deployed web build use iTunes, whose
-// tracks are 30-second previews. findFull() bridges the two: pressing
-// play on a chart entry looks up the full recording first.
+// Full songs only. Everything — search, home shelves, charts, genres,
+// artist/album pages, recommendations — comes from YouTube Music, and
+// every track returned plays in full. There is no preview provider and
+// no 30-second fallback: if YouTube Music cannot answer, callers get an
+// honest error (the UI shows it with a Try again button) instead of a
+// clip dressed up as a song. Tracks saved by older versions from the
+// removed preview catalog are bridged by title+artist lookup on play.
 
-import { youtubeMusicProvider, isYtmEnabled } from './providers/youtube-music.js';
-import { itunesProvider, isItunesId } from './providers/itunes.js';
-import { getProvider, searchAll } from './providers/index.js';
+import { youtubeMusicProvider } from './providers/youtube-music.js';
+import { diagnostics } from './diagnostics.js';
 
-const chart = (id, title, genre, country = 'us') => ({ id, title, genre, country });
 const mix = (id, title, artists) => ({ id, title, artists });
+const query = (id, title, q) => ({ id, title, query: q });
 
-// Genres: home shelves and the Explore tiles. `genre` is an Apple chart
-// genre id; `artists` builds a mix where Apple has no useful chart.
+// Genres: home shelves and the Explore tiles. Artist mixes interleave
+// full songs per artist; the rest are YouTube Music searches.
 export const GENRES = Object.freeze([
   mix('moroccan', 'Moroccan', ['Saad Lamjarred', 'ElGrande Toto', 'Dystinct', 'Manal', 'Hatim Ammor', 'Inkonnu']),
   mix('rai', 'Raï', ['Khaled', 'Cheb Mami', 'Soolking', 'Cheb Bilal', 'Faudel', 'Cheb Hasni']),
   mix('arabic', 'Arabic', ['Amr Diab', 'Nancy Ajram', 'Elissa', 'Sherine', 'Cairokee', 'Wegz']),
-  chart('pop', 'Pop', 14),
-  chart('hiphop', 'Hip-hop', 18),
-  chart('frenchrap', 'French rap', 18, 'fr'),
+  query('pop', 'Pop', 'pop hits'),
+  query('hiphop', 'Hip-hop', 'hip hop hits'),
+  query('frenchrap', 'French rap', 'rap français'),
   mix('afrobeats', 'Afrobeats', ['Burna Boy', 'Wizkid', 'Rema', 'Tems', 'Ayra Starr', 'Asake']),
-  chart('rnb', 'R&B and soul', 15),
+  query('rnb', 'R&B and soul', 'r&b soul hits'),
   mix('chill', 'Chill', ['Nujabes', 'Kupla', 'idealism', 'jinsang', 'Tomppabeats', 'potsu']),
-  chart('electronic', 'Electronic', 7),
-  chart('dance', 'Dance', 17),
-  chart('rock', 'Rock', 21),
-  chart('alternative', 'Alternative', 20),
-  chart('latin', 'Latin', 12),
-  chart('country', 'Country', 6),
-  chart('jazz', 'Jazz', 11),
-  chart('classical', 'Classical', 5),
-  chart('soundtrack', 'Soundtracks', 16),
+  query('electronic', 'Electronic', 'electronic dance hits'),
+  query('dance', 'Dance', 'dance hits'),
+  query('rock', 'Rock', 'rock hits'),
+  query('alternative', 'Alternative', 'alternative hits'),
+  query('latin', 'Latin', 'latin hits'),
+  query('country', 'Country', 'country hits'),
+  query('jazz', 'Jazz', 'jazz classics'),
+  query('classical', 'Classical', 'classical music'),
+  query('soundtrack', 'Soundtracks', 'movie soundtracks'),
 ]);
 export const DEFAULT_SHELVES = Object.freeze(['moroccan', 'pop', 'hiphop', 'chill', 'afrobeats']);
 export const getGenre = (id) => GENRES.find((g) => g.id === id) ?? null;
@@ -41,6 +43,7 @@ export const COUNTRIES = Object.freeze({
   us: 'United States', gb: 'United Kingdom', fr: 'France', es: 'Spain', de: 'Germany', it: 'Italy',
   nl: 'Netherlands', be: 'Belgium', ca: 'Canada', br: 'Brazil', mx: 'Mexico', eg: 'Egypt',
   sa: 'Saudi Arabia', ae: 'United Arab Emirates', tr: 'Türkiye', jp: 'Japan', au: 'Australia',
+  ma: 'Morocco', dz: 'Algeria', tn: 'Tunisia',
 });
 
 /** Take one from each list in turn, so a mix is not six songs per artist. */
@@ -81,28 +84,38 @@ export function matchFull(track, candidates) {
   }) ?? null;
 }
 
-const LOOKUP_LIMIT_MS = 8000;
-const REST_MS = 2 * 60 * 1000;
+const LOOKUP_LIMIT_MS = 25000;
+const REST_MS = 30 * 1000;
 
-export function createCatalog({ ytm = youtubeMusicProvider, itunes = itunesProvider, enabled = isYtmEnabled, now = Date.now, limitMs = LOOKUP_LIMIT_MS } = {}) {
-  const fullMatches = new Map();
-  const fullAvailable = () => enabled() && ytm.availability().available;
+export function createCatalog({ ytm = youtubeMusicProvider, now = Date.now, limitMs = LOOKUP_LIMIT_MS } = {}) {
+  const legacyMatches = new Map();
+  const fullAvailable = () => ytm.availability().available;
 
-  // YouTube Music sometimes blocks a connection for a while. After one
-  // failure, leave it alone for two minutes: previews start at once instead
-  // of after a timeout, and Beatnova does not add to the traffic.
+  // After a YouTube failure, rest briefly so a home page full of shelves
+  // does not fire a dozen doomed requests at once. Unlike the old
+  // preview fallback, resting never substitutes other content: calls
+  // fail fast with the same honest error until the rest expires, and an
+  // explicit retry (force) always goes through.
   let restUntil = 0;
+  let lastError = null;
   const reachable = () => fullAvailable() && now() >= restUntil;
-  const askYtm = async (request) => {
+  const askYtm = async (request, { force = false } = {}) => {
+    if (!fullAvailable()) throw new Error(ytm.availability().reason);
+    if (!force && now() < restUntil) throw lastError ?? new Error('YouTube Music is not answering right now. Try again.');
     let timer;
     const limit = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error('YouTube Music is not answering right now.')), limitMs);
+      timer = setTimeout(() => reject(new Error('YouTube Music is not answering right now. Try again.')), limitMs);
     });
     try {
-      return await Promise.race([request(), limit]);
+      const result = await Promise.race([request(), limit]);
+      restUntil = 0;
+      lastError = null;
+      return result;
     } catch (err) {
       restUntil = now() + REST_MS;
-      throw err;
+      lastError = err instanceof Error ? err : new Error(String(err));
+      diagnostics.record('catalog', false, lastError.message);
+      throw lastError;
     } finally {
       clearTimeout(timer);
     }
@@ -110,87 +123,113 @@ export function createCatalog({ ytm = youtubeMusicProvider, itunes = itunesProvi
 
   const api = {
     fullAvailable,
+    fullReachable: () => reachable(),
     ytmStatus: () => ytm.availability(),
 
-    /** Songs only: full versions when there are any, else previews. */
-    async songs(query, { limit = 20 } = {}) {
-      if (reachable()) {
-        const tracks = await askYtm(() => ytm.search(query, { limit })).catch(() => []);
-        if (tracks.length) return tracks;
-      }
-      return itunes.search(query, { limit });
+    /** Full songs only. Throws honestly when YouTube Music cannot answer. */
+    async songs(queryText, { limit = 20, force = false } = {}) {
+      const tracks = await askYtm(() => ytm.search(queryText, { limit }), { force });
+      return tracks.filter((t) => !t.isPreview);
     },
 
-    async search(query, { signal } = {}) {
-      const grouped = async () => {
-        if (reachable()) {
-          const found = await askYtm(() => ytm.searchGrouped(query)).catch(() => null);
-          if (found && (found.artists.length || found.albums.length || found.songs.length)) return found;
-        }
-        return itunes.searchGrouped(query, { signal }).catch(() => ({ artists: [], albums: [], songs: [] }));
+    async search(queryText, { force = false } = {}) {
+      const found = await askYtm(() => ytm.searchGrouped(queryText), { force });
+      return {
+        songs: (found.songs ?? []).filter((t) => !t.isPreview),
+        artists: found.artists ?? [],
+        albums: found.albums ?? [],
       };
-      const sources = reachable() ? undefined : [itunes];
-      const [{ tracks, errors }, groups] = await Promise.all([searchAll(query, { signal, _providers: sources }), grouped()]);
-      const full = tracks.filter((t) => !t.isPreview);
-      const songs = groups.songs.length ? groups.songs : full.length ? full : tracks;
-      if (!songs.length && !groups.artists.length && !groups.albums.length && errors.length) {
-        throw new Error('Search did not get an answer. Check your connection and try again.');
-      }
-      return { songs, artists: groups.artists, albums: groups.albums };
     },
 
     async genre(id, { limit = 30 } = {}) {
       const genre = getGenre(id);
       if (!genre) throw new Error('That genre does not exist.');
-      if (!genre.artists) return itunes.getChart({ genre: genre.genre, country: genre.country, limit });
-      const names = reachable() ? genre.artists : genre.artists.slice(0, 4);
-      const lists = await Promise.all(names.map((name) => api.songs(name, { limit: 6 }).catch(() => [])));
+      if (genre.query) {
+        const tracks = await api.songs(genre.query, { limit });
+        if (!tracks.length) throw new Error('Could not load this genre. Check your connection and try again.');
+        return tracks;
+      }
+      const lists = await Promise.all(genre.artists.map((name) => api.songs(name, { limit: 6 }).catch(() => [])));
       const tracks = interleave(lists).slice(0, limit);
       if (!tracks.length) throw new Error('Could not load this mix. Check your connection and try again.');
       return tracks;
     },
 
-    chart: (country) => itunes.getChart({ country, limit: 50 }),
-
-    async videos() {
-      if (!reachable()) return [];
-      return askYtm(() => ytm.getTrending()).catch(() => []);
+    /** Top songs: YouTube Music explore/trending, country search as backup. */
+    async chart(country = 'us', { limit = 50 } = {}) {
+      const sections = await askYtm(() => ytm.getTrending()).catch(() => []);
+      const fromExplore = interleave(sections.map((s) => (s.tracks ?? []).filter((t) => !t.isPreview))).slice(0, limit);
+      if (fromExplore.length >= 10) return fromExplore;
+      const name = COUNTRIES[country] ?? 'global';
+      const tracks = await api.songs(`top songs ${name}`, { limit, force: true });
+      const merged = interleave([fromExplore, tracks]).slice(0, limit);
+      if (!merged.length) throw new Error('Could not load the chart. Check your connection and try again.');
+      return merged;
     },
 
-    artist: (id) => (isItunesId(id) ? itunes : ytm).getArtistPage(id),
-    album: (id) => (isItunesId(id) ? itunes : ytm).getAlbumPage(id),
+    async videos() {
+      const sections = await askYtm(() => ytm.getTrending());
+      return sections
+        .map((s) => ({ ...s, tracks: (s.tracks ?? []).filter((t) => !t.isPreview) }))
+        .filter((s) => s.tracks.length);
+    },
 
-    /** The full recording for a preview track, or null. */
+    artist(id) {
+      if (/^itunes-(artist|album):/.test(String(id ?? ''))) {
+        return Promise.reject(new Error('That artist was saved from the old preview catalog. Search the artist name to open the full page.'));
+      }
+      return askYtm(() => ytm.getArtistPage(id));
+    },
+    album(id) {
+      if (/^itunes-(artist|album):/.test(String(id ?? ''))) {
+        return Promise.reject(new Error('That album was saved from the old preview catalog. Search the album name to open the full page.'));
+      }
+      return askYtm(() => ytm.getAlbumPage(id));
+    },
+
+    /**
+     * Bridge for tracks saved by older versions (preview catalog ids):
+     * find the same recording on YouTube Music so it plays in full.
+     * Returns the track itself when it is already a full track.
+     */
     async findFull(track) {
+      if (!track) return null;
+      if (track.provider === 'ytmusic' || String(track.id).startsWith('ytmusic:')) return track;
       if (track.full) return track.full;
-      if (!track.isPreview || !fullAvailable()) return null;
-      if (fullMatches.has(track.id)) return fullMatches.get(track.id);
-      if (!reachable()) return null;
-      const candidates = await askYtm(() => ytm.search(`${track.title} ${mainArtist(track.artist)}`, { limit: 8 }));
+      if (legacyMatches.has(track.id)) return legacyMatches.get(track.id);
+      const candidates = await askYtm(
+        () => ytm.search(`${track.title} ${mainArtist(track.artist)}`, { limit: 8 }),
+        { force: true },
+      );
       const match = matchFull(track, candidates);
-      fullMatches.set(track.id, match);
+      legacyMatches.set(track.id, match);
       return match;
     },
 
     async streamUrl(track, options) {
-      if (track.full && fullAvailable()) return ytm.getStreamUrl(track.full, options);
-      const provider = getProvider(track.provider);
-      if (!provider) throw new Error('That song came from a source Beatnova no longer has.');
-      return provider.getStreamUrl(track, options);
+      const full = track.provider === 'ytmusic' || String(track.id).startsWith('ytmusic:')
+        ? track
+        : await api.findFull(track);
+      if (!full) {
+        throw new Error(`Could not find the full version of “${track.title}” on YouTube Music.`);
+      }
+      return ytm.getStreamUrl(full, options);
     },
 
     /** What to play when the queue runs out: more from the same artist. */
     async similar(track, excludeIds = new Set()) {
-      const fresh = (tracks) => tracks.filter((t) => !excludeIds.has(t.id));
+      const fresh = (tracks) => tracks.filter((t) => !excludeIds.has(t.id) && !t.isPreview);
       let tracks = [];
-      if (track.artistId) tracks = fresh(await api.artist(track.artistId).then((p) => p.topTracks).catch(() => []));
+      if (track.artistId && !String(track.artistId).startsWith('itunes')) {
+        tracks = fresh(await api.artist(track.artistId).then((p) => p.topTracks).catch(() => []));
+      }
       if (tracks.length < 3) tracks = fresh(await api.songs(mainArtist(track.artist)).catch(() => []));
       if (tracks.length < 3) tracks = fresh(await api.chart('us').catch(() => []));
       return tracks.slice(0, 10);
     },
 
     async lyricsText(track) {
-      const id = track.full?.id ?? (track.provider === 'ytmusic' ? track.id : null);
+      const id = track.provider === 'ytmusic' ? track.id : track.full?.id ?? null;
       return id && fullAvailable() ? ytm.getLyricsText(id).catch(() => null) : null;
     },
   };

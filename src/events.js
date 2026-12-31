@@ -30,14 +30,10 @@ function trackSnapshot(track) {
     album: track.album ?? null,
     albumId: track.albumId ?? null,
     artwork: track.artwork ?? null,
-    durationMs: track.durationMs ?? track.full?.durationMs ?? null,
+    durationMs: track.durationMs ?? null,
     provider: track.provider ?? null,
-    isPreview: Boolean(track.isPreview),
+    isPreview: false,
   };
-  if (track.previewSeconds) snapshot.previewSeconds = track.previewSeconds;
-  // Preview URLs are stable catalog links (unlike expiring full-song
-  // streams), and a preview card without one could not play at all.
-  if (track.isPreview && track.streamUrl) snapshot.streamUrl = track.streamUrl;
   if (track.genre) snapshot.genre = String(track.genre);
   return snapshot;
 }

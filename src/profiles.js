@@ -1,7 +1,7 @@
 // Profiles on this device. Each one has its own library, so switching
 // profile really switches your music. There is no Beatnova server and no
 // password: a profile is a name, a neutral shade and a library in local storage.
-// Google/Discord sign-in (docs/auth.md) creates the same kind of profile.
+// Discord sign-in (docs/auth.md) creates the same kind of profile.
 //
 // Pure/testable; storage is injected.
 
@@ -80,7 +80,7 @@ export class Profiles {
     } catch { /* storage full/blocked: this run only */ }
   }
 
-  /** Create (or refresh, for a returning Google/Discord user) and sign in. */
+  /** Create (or refresh, for a returning Discord user) and sign in. */
   add(input) {
     const id = input.id ?? `p-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
     const existing = this.list.find((p) => p.id === id);

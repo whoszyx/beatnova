@@ -22,8 +22,8 @@ with [Tauri v2](https://tauri.app). The scaffold lives in `src-tauri/`
 
 The workflow runs the test suite, generates the black-and-white icon
 set from `assets/logo.svg`, and builds the NSIS installer. Optional
-Google/Discord client IDs come from the `VITE_GOOGLE_CLIENT_ID` /
-`VITE_DISCORD_CLIENT_ID` repository variables (see docs/auth.md).
+Discord sign-in works out of the box (public client ID baked in);
+`VITE_DISCORD_CLIENT_ID` overrides it for forks (see docs/auth.md).
 
 ## Prerequisites
 
@@ -68,6 +68,19 @@ compiles Rust dependencies and takes a few minutes.
   `npx tauri icon assets/logo.svg` (CI does this automatically; run it
   once before a local release build). The generated files are build
   output, not committed.
-- Native features (global media keys, Discord Rich Presence, downloads) belong in `src-tauri/src/main.rs`
+- Discord Rich Presence lives in `src-tauri/src/rpc.rs` (direct IPC
+  to the Discord desktop app, same client ID as sign-in) with the
+  payload builder in `src/rpc.js`. It shows "Listening to Beatnova"
+  with track, artist, cover art and progress while a song plays;
+  paused shows Paused, no track clears it. Toggle: Settings >
+  Playback > Discord Rich Presence (on by default, desktop only).
+  Users also need Discord's own activity sharing on (Discord
+  Settings > Activity Privacy > "Share your detected activities").
+  Optional polish for the app owner: upload an art asset named
+  `beatnova` in the Discord developer portal (your application >
+  Rich Presence > Art Assets) — it is the fallback image when a
+  track has no cover URL. Buttons ("Get Beatnova") show on other
+  people's view of your profile, not your own.
+- Native features (global media keys, downloads) belong in `src-tauri/src/main.rs`
   as Tauri commands, exposed to the frontend behind feature checks so the
   web build keeps working.

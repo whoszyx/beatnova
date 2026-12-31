@@ -23,6 +23,7 @@ import { search, charts, genre } from './views/explore.js';
 import { liked, playlist, history as historyPage, album, artist, library, libraryList, tableRows } from './views/collection.js';
 import { settings as settingsPage } from './views/settings.js';
 import { auth } from './views/auth.js';
+import { buildActivity, createRpcUpdater, invokeRpc } from './rpc.js';
 
 const VIEWS = { home, search, charts, genre, liked, playlist, history: historyPage, album, artist, library, settings: settingsPage };
 const LIBRARY_VIEWS = new Set(['liked', 'playlist', 'history', 'library']);
@@ -63,6 +64,19 @@ export function startApp(root) {
   applyLook();
   lightQuery.addEventListener('change', applyLook);
 
+  // Discord Rich Presence: desktop only, throttled, silent if Discord
+  // is closed. Presence follows the loaded track; no track = cleared.
+  const rpc = createRpcUpdater({ send: invokeRpc });
+  const rpcUpdate = (force = false) => {
+    if (!ctx.isDesktop) return;
+    if (!ctx.settings.discordRpc) { rpc.clear(); return; }
+    const track = ctx.player?.queue.current;
+    rpc.update(track ? buildActivity({
+      track, playing: ctx.player.isPlaying(),
+      position: ctx.player.position(), duration: ctx.player.duration(),
+    }) : null, { force });
+  };
+
   const audio = new Audio();
   audio.preload = 'auto';
   ctx.player = createPlayer({
@@ -70,8 +84,9 @@ export function startApp(root) {
     getStore: () => ctx.store,
     getSettings: () => ctx.settings,
     hooks: {
-      track: () => { paintTrack(); sync(); loadLyrics(); },
-      state: () => sync(),
+      track: () => { paintTrack(); sync(); loadLyrics(); rpcUpdate(true); },
+      state: () => { sync(); rpcUpdate(); },
+      seek: () => rpcUpdate(true),
       time: () => paintTime(),
       queue: () => paintPanel(),
       volume: () => paintVolume(),
@@ -326,7 +341,7 @@ export function startApp(root) {
     const mine = { id: track.id, status: 'loading' };
     ctx.state.lyrics = mine;
     paintLyrics();
-    const durationMs = track.full?.durationMs ?? track.durationMs;
+    const durationMs = track.durationMs;
     fetchLrclibLyrics({ title: track.title, artist: track.artist, durationMs })
       .catch(() => ({ failed: true }))
       .then(async (found) => {
@@ -351,8 +366,7 @@ export function startApp(root) {
   }
   function paintLyricLine() {
     const l = ctx.state.lyrics;
-    // Synced lyrics are timed to the full song, not to a preview clip.
-    if (!l?.synced || l.id !== queue.current?.id || queue.current.previewOnly) return;
+    if (!l?.synced || l.id !== queue.current?.id) return;
     const index = activeLineIndex(l.synced, player.position() * 1000 + 200);
     if (index === lyricLine) return;
     lyricLine = index;
@@ -392,6 +406,7 @@ export function startApp(root) {
     ctx.settings = saveSettings(storage, { ...ctx.settings, ...patch });
     applyLook();
     if ('speed' in patch) player.setSpeed(ctx.settings.speed);
+    if ('discordRpc' in patch) rpcUpdate(true);
     // Theme applies in place: no repaint, so music, scroll and focus stay.
     if (Object.keys(patch).every((key) => key === 'theme')) return;
     if ('sidebarCollapsed' in patch && ctx.route.name !== 'settings') return;
@@ -437,7 +452,7 @@ export function startApp(root) {
     player.prime(ctx.store.recents, { key: 'history:all', label: 'Recently played' });
   };
 
-  // ---------------- sign-in with Google / Discord ----------------
+  // ---------------- sign-in with Discord ----------------
   ctx.startOAuth = async (provider) => {
     const state = makeState();
     sessionStorage.setItem('beatnova.oauth', JSON.stringify({ provider, state }));

@@ -1,6 +1,6 @@
 [package]
 name = "beatnova"
-version = "0.6.0"
+version = "0.6.5"
 description = "Beatnova — a free, open-source music player"
 authors = ["zyx"]
 edition = "2021"
@@ -16,6 +16,9 @@ tauri-plugin-http = "2"
 # Opener plugin: Google/Discord sign-in opens in the system browser;
 # the redirect link is pasted back into Beatnova (docs/auth.md).
 tauri-plugin-opener = "2"
+# Direct reqwest for the ytm_fetch command (verbatim Innertube headers;
+# see src/main.rs). Same major version tauri-plugin-http already pulls in.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "charset"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

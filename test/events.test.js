@@ -124,10 +124,11 @@ test('jump back in: recent albums and playlists from events', () => {
   assert.deepEqual(data.recentPlaylists, [{ id: 'pl-1', name: 'Mix' }]);
 });
 
-test('preview tracks keep a playable preview URL, full tracks store none', () => {
+test('events never store stream URLs or preview flags', () => {
   const log = new EventLog(memoryStorage(), eventsKey('p1'), { now: () => NOW });
   log.record('play_started', { track: song('p', 'A', { isPreview: true, provider: 'itunes', streamUrl: 'https://example.com/p.m4a' }) });
   log.record('play_started', { track: song('f', 'A', { streamUrl: 'https://example.com/expires' }) });
-  assert.equal(log.events[0].track.streamUrl, 'https://example.com/p.m4a');
+  assert.equal(log.events[0].track.streamUrl, undefined);
+  assert.equal(log.events[0].track.isPreview, false);
   assert.equal(log.events[1].track.streamUrl, undefined);
 });
