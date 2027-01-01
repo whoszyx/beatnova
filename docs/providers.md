@@ -75,6 +75,7 @@ Rules that keep the app honest and robust:
 |---|---|---|---|
 | YouTube Music | `src/providers/youtube-music.js` | Full songs (anonymous) | Innertube via `youtubei.js`; see CORS matrix + ToS note below |
 | Audius | `src/providers/audius.js` | Full songs from independent artists | Open API, CORS allowed, so it also works in a deployed web build |
+| Internet Archive | `src/providers/archive.js` | Public audio items | No key; audio file URLs are resolved from item metadata |
 | Radio Browser | `src/providers/radio.js` | Live stations | Community directory; HTTPS streams only. Used by the Radio page, not by search |
 
 Search merges providers and drops anything flagged as a preview.

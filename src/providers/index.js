@@ -1,12 +1,10 @@
-// Provider registry, full songs only: YouTube Music, and Audius for
-// independent artists and the plain web build. Adding another means implementing the interface in
-// docs/providers.md and registering it here — preview-only sources do
-// not belong in this list.
+// Full tracks only. Each provider implements the interface in docs/providers.md.
 
 import { youtubeMusicProvider } from './youtube-music.js';
 import { audiusProvider } from './audius.js';
+import { archiveProvider } from './archive.js';
 
-export const providers = [youtubeMusicProvider, audiusProvider];
+export const providers = [youtubeMusicProvider, audiusProvider, archiveProvider];
 
 export function getProvider(id) {
   return providers.find((p) => p.id === id) ?? null;

@@ -83,9 +83,11 @@ test('availability matrix: desktop/dev/node yes, deployed web no', () => {
   assert.match(web.reason, /desktop app/);
 });
 
-test('providers are YouTube Music and Audius, full songs only', () => {
-  assert.deepEqual(providers.map((p) => p.id), ['ytmusic', 'audius']);
+test('registry lists YouTube Music, Audius and Internet Archive', () => {
+  assert.deepEqual(providers.map((p) => p.id), ['ytmusic', 'audius', 'archive']);
   assert.equal(getProvider('ytmusic').name, 'YouTube Music');
+  assert.equal(getProvider('archive').name, 'Internet Archive');
+  assert.equal(getProvider('archive').isPreviewProvider, false);
   assert.equal(getProvider('itunes'), null);
 });
 
